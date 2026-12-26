@@ -24,6 +24,7 @@ import { type Comment, commentInput, placed, unseen } from './comments';
 import { fileText } from './FilesPane';
 import { type Command, commandOf, type MenuItem, notHere, skillParts, takesNothing, waitsForTurn } from './commands';
 import { carriedOver, type Draft, draftOf, type Held, heldLabel, onSendComments, queuedId, queuedInput, queuedOffScreen, showDraft, takeComments, useDraft, withBack, withQueuedBack } from './drafts';
+import { folderName } from './threads';
 import { windowOpen } from './useDialog';
 import { settle, steerId, takesNone } from './steers';
 import { stopTurn } from './stop';
@@ -56,6 +57,8 @@ interface Props {
   prepare?(input: UserInput[]): UserInput[];
   /** The thread's folder, whose skills `/` and `$` offer. */
   folder?: string | null;
+  /** The branch checked out there, which a dictation may name. */
+  branch?: string | null;
   /** The commands `/` offers, run by `onCommand`; none, none offered. */
   commands?: readonly Command[];
   /**
@@ -132,6 +135,7 @@ export function Composer({
   placeholder,
   prepare,
   folder,
+  branch,
   commands = NO_COMMANDS,
   onCommand,
   onQueuedCommand,
@@ -192,7 +196,7 @@ export function Composer({
     setMentions: fieldSetter(edit, 'mentions'),
   });
   const menu = usePromptMenu(folder, commands, box);
-  const dictate = usePromptDictation(draftBox(key), box, true);
+  const dictate = usePromptDictation(draftBox(key, [folder && folderName(folder), branch].filter((name) => typeof name === 'string')), box, true);
   const dictating = dictate.listening !== null;
   useEffect(() => {
     if (!dictating) return;
