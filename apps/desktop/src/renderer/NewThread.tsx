@@ -348,6 +348,7 @@ export function NewThread({ pane, threads, onStarted, onResume, onClose }: Props
               onChange={(e) => {
                 setText(e.target.value);
                 recallHistory.typed();
+                dictate.read();
                 attach.typed(e.target.value, e.target.selectionStart);
                 menu.typed(e.target.value, e.target.selectionStart);
               }}
