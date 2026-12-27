@@ -31,6 +31,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **The model is told how many lines a command printed,** not how many of them were kept, when the output is shortened.
 - **`kill $(cat app.pid)` finds the file in the thread's folder,** also when Koda was started in another one.
 - **In Auto, linked `.koda/agents` and `.koda/skills` folders are protected like ordinary ones:** `Write` and `Edit` don't change a file there without your yes, and on macOS commands can't change one.
+- **A prompt recalled with `↑` in the terminal is sent with its image.** Only its text went out, and nothing said so. An image of an earlier run is gone, and Koda says that.
+- **`what's in @README.md` attaches the file.** In the terminal, an apostrophe ahead of an `@` file hid it.
+- **A long message in the terminal's input box scrolls,** with the cursor in sight. The box takes at most the lower half of the screen, and its rules say how many more lines there are.
+- **The terminal's context meter is right as soon as a thread opens,** after `/resume` and at the start. It said 100% until the next reply.
+- **`/copy 2` finds the reply before the last in the terminal,** also one of an earlier turn or of a resumed thread.
+- **A prompt of several lines is shown on several lines in the terminal** as you send it, not only after `/resume`.
+- **The terminal's list of agents and commands shows the row you are on,** past the fifth too, so `x` and Enter act on what you see.
+- **Ctrl+C on an empty prompt leaves a side conversation in the terminal at once,** also while it answers. It stopped the answer and stayed.
 
 ## [0.10.0] - 2026-12-26
 
