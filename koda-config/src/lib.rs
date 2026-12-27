@@ -47,6 +47,8 @@ mod mcp_json;
 pub mod runtime_env;
 
 pub use mcp_json::mcp_config_overrides;
+/// The values of a file or of `-c`, as [`Loaded`] has them.
+pub use toml::Table;
 
 /// The folder `notes_vault` names: `~` and `~/…` are under the home
 /// folder, and anything else must be absolute. Whether the folder exists is
@@ -893,7 +895,8 @@ pub enum ConfigError {
     Edit(String),
     /// An edit names a key Koda doesn't know; the file is unchanged.
     UnknownKey(String),
-    /// A `-c` value names a key Koda doesn't know, or has the wrong type.
+    /// A value over the file, of `-c` or a client's `config`, names a key Koda
+    /// doesn't know, or has the wrong type.
     Override(String),
     /// The file changed since the caller read it; nothing was written.
     VersionConflict {
@@ -934,6 +937,17 @@ impl std::error::Error for ConfigError {
 pub struct ConfigFile {
     path: PathBuf,
     overrides: Vec<Override>,
+    /// What gave the last of `overrides`, for an error in them.
+    given_by: GivenBy,
+}
+
+/// Where values over the file come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GivenBy {
+    /// `-c` on the command line.
+    Flag,
+    /// The `config` a client sent with its request.
+    Client,
 }
 
 impl ConfigFile {
@@ -942,6 +956,7 @@ impl ConfigFile {
         Self {
             path: path.into(),
             overrides: Vec::new(),
+            given_by: GivenBy::Flag,
         }
     }
 
@@ -961,12 +976,38 @@ impl ConfigFile {
         self
     }
 
+    /// These overrides with those of a client's `config` after them. Whatever is
+    /// wrong with them now is the client's: `-c` was read when Koda started.
+    pub fn with_client_overrides(self, more: Vec<Override>) -> Self {
+        Self {
+            given_by: GivenBy::Client,
+            ..self.with_more_overrides(more)
+        }
+    }
+
+    /// Whether a client gave values over the file.
+    pub fn has_client_overrides(&self) -> bool {
+        self.given_by == GivenBy::Client
+    }
+
+    /// An error in the values over the file, naming what gave them. `at` is the
+    /// key it is about, if there is one.
+    pub fn override_error(&self, at: Option<&str>, message: impl fmt::Display) -> ConfigError {
+        let given_by = match self.given_by {
+            GivenBy::Flag => "-c",
+            GivenBy::Client => "config",
+        };
+        let at = at.map(|key| format!(" {key}")).unwrap_or_default();
+        ConfigError::Override(format!("{given_by}{at}: {message}"))
+    }
+
     /// This run's `-c` values as one table, a later one over an earlier
     /// one: what [`Loaded::flags`] holds, without reading the file.
     pub fn flags(&self) -> Result<toml::Table, ConfigError> {
         let mut flags = toml::Table::new();
         for o in &self.overrides {
-            set_path(&mut flags, &o.key_path, o.value.clone()).map_err(ConfigError::Override)?;
+            set_path(&mut flags, &o.key_path, o.value.clone())
+                .map_err(|e| self.override_error(None, e))?;
         }
         Ok(flags)
     }
@@ -1067,10 +1108,14 @@ impl ConfigFile {
                 unknown.push(path.to_string());
             })
             .map(|_: ConfigToml| ())
-            .map_err(|e| ConfigError::Override(format!("-c: {e}")))?;
+            .map_err(|e| self.override_error(None, e))?;
             if let Some(key) = unknown.first() {
+                let given_by = match self.given_by {
+                    GivenBy::Flag => "-c/--config",
+                    GivenBy::Client => "config",
+                };
                 return Err(ConfigError::Override(format!(
-                    "unknown configuration field `{key}` in -c/--config"
+                    "unknown configuration field `{key}` in {given_by}"
                 )));
             }
             // Each value replaces what is at its key path, tables
@@ -1078,11 +1123,11 @@ impl ConfigFile {
             let mut merged = values.clone();
             for o in &self.overrides {
                 set_path(&mut merged, &o.key_path, o.value.clone())
-                    .map_err(ConfigError::Override)?;
+                    .map_err(|e| self.override_error(None, e))?;
             }
             config = toml::Value::Table(merged)
                 .try_into()
-                .map_err(|e| ConfigError::Override(format!("-c: {e}")))?;
+                .map_err(|e| self.override_error(None, e))?;
         }
         Ok(Loaded {
             config,
@@ -1099,7 +1144,10 @@ impl ConfigFile {
             path: self.path.clone(),
             error,
         };
-        let parent = match self.path.parent() {
+        // A link stays, as in Codex: the file may be kept in a folder of
+        // dotfiles.
+        let target = link_target(&self.path).map_err(io)?;
+        let parent = match target.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
         };
@@ -1109,9 +1157,30 @@ impl ConfigFile {
         let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(io)?;
         tmp.write_all(text.as_bytes()).map_err(io)?;
         tmp.as_file().sync_all().map_err(io)?;
-        tmp.persist(&self.path).map_err(|e| io(e.error))?;
+        tmp.persist(&target).map_err(|e| io(e.error))?;
         Ok(())
     }
+}
+
+/// Where `path` leads through links, whether or not a file is there yet; `path`
+/// itself when it is no link.
+fn link_target(path: &Path) -> std::io::Result<PathBuf> {
+    let mut target = path.to_path_buf();
+    // As many as Linux follows.
+    for _ in 0..40 {
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.is_symlink() => {
+                let to = std::fs::read_link(&target)?;
+                target = match target.parent() {
+                    Some(folder) => folder.join(to),
+                    None => to,
+                };
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => return Ok(target),
+        }
+    }
+    Err(std::io::Error::other("too many links"))
 }
 
 /// `sha256:` of the values as canonical JSON (keys sorted), as Codex's
@@ -1135,7 +1204,7 @@ fn set_path(table: &mut toml::Table, key_path: &str, value: toml::Value) -> Resu
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
         table = entry
             .as_table_mut()
-            .ok_or_else(|| format!("-c: `{}` isn't a table", parents[..=depth].join(".")))?;
+            .ok_or_else(|| format!("`{}` isn't a table", parents[..=depth].join(".")))?;
     }
     table.insert(last.to_string(), value);
     Ok(())
@@ -1192,7 +1261,7 @@ fn apply(doc: &mut DocumentMut, edit: &Edit) -> Result<(), ConfigError> {
             }
             replace(table, last, item);
         }
-        None => remove(doc.as_table_mut(), parents, last),
+        None => remove(doc.as_table_mut(), &parts),
     }
     Ok(())
 }
@@ -1218,21 +1287,21 @@ fn replace(table: &mut dyn TableLike, key: &str, mut item: Item) {
     }
 }
 
-/// Remove `parents.last`, then any parent table the removal left empty, so
-/// no bare `[model_providers.x]` header is left behind.
-fn remove(table: &mut dyn TableLike, parents: &[&str], last: &str) {
-    match parents.split_first() {
-        None => {
-            table.remove(last);
-        }
-        Some((first, rest)) => {
-            let Some(inner) = table.get_mut(first).and_then(Item::as_table_like_mut) else {
-                return;
-            };
-            remove(inner, rest, last);
+/// Remove what is at `parts`, then any parent table the removal left empty, so
+/// no bare `[model_providers.x]` header is left behind. A key with dots in it is
+/// found too: a key path can't quote one.
+fn remove(table: &mut dyn TableLike, parts: &[&str]) {
+    for end in 1..=parts.len() {
+        let (key, rest) = parts.split_at(end);
+        let key = key.join(".");
+        if rest.is_empty() {
+            table.remove(&key);
+        } else if let Some(inner) = table.get_mut(&key).and_then(Item::as_table_like_mut) {
+            remove(inner, rest);
             if inner.is_empty() {
-                table.remove(first);
+                table.remove(&key);
             }
+            return;
         }
     }
 }

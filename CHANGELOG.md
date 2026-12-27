@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **The model is told how many lines a command printed,** not how many of them were kept, when the output is shortened.
 - **`kill $(cat app.pid)` finds the file in the thread's folder,** also when Koda was started in another one.
 - **In Auto, linked `.koda/agents` and `.koda/skills` folders are protected like ordinary ones:** `Write` and `Edit` don't change a file there without your yes, and on macOS commands can't change one.
+- **A linked `config.toml` stays a link when Koda saves a setting,** and the file it leads to is written. A plain file took its place.
+- **Koda says when `model` in `config.toml` is ignored** for want of a `model_provider`, and when `model_provider` there isn't one it knows. A wrong `-c model_provider` is refused also beside `--base-url`.
+- **`[model_providers.llama.cpp]` gets one warning that names `llama-cpp`,** instead of two confusing ones.
+- **For programs that speak to `koda serve`:** a mistake in `thread/start`'s `config` is an invalid request (-32600) that names `config`, not `-c`, and `config/batchWrite` can remove a provider's table with a wrong name.
 
 ## [0.10.0] - 2026-12-26
 
