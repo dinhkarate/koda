@@ -142,15 +142,16 @@ impl TuiContext {
                         .into(),
                 );
             }
-            // Nothing opens this one again.
+            // Nothing opens this one again. Another client may have left Plan
+            // meanwhile; Shift+Tab would then turn it on.
             MenuContent::PlanImplement(_) => {
                 self.menu = MenuContent::None;
-                crate::tui_output::dim_msg(
-                    &mut self.scroll_buffer,
-                    "Koda started a turn, which closed the question about the plan. \
-                     Shift+Tab leaves Plan mode."
-                        .into(),
-                );
+                let mut said =
+                    String::from("Koda started a turn, which closed the question about the plan.");
+                if self.mode == koda_client::protocol::state::TrustMode::Plan {
+                    said.push_str(" Shift+Tab leaves Plan mode.");
+                }
+                crate::tui_output::dim_msg(&mut self.scroll_buffer, said);
             }
             _ => {}
         }
